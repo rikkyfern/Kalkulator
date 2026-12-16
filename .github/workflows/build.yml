@@ -1,0 +1,181 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - name: Buat file aplikasi
+        run: |
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "Kalkulator"
+          include ":app"
+          EOF
+          mkdir -p "app"
+          cat > app/build.gradle <<'EOF'
+          plugins { id "com.android.application" version "8.5.2" }
+          android {
+              namespace "com.fernando.kalkulator"
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.fernando.kalkulator"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+          }
+          EOF
+          mkdir -p "app/src/main"
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application android:label="Kalkulator" android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          mkdir -p "app/src/main/java/com/fernando/kalkulator"
+          cat > app/src/main/java/com/fernando/kalkulator/Calc.java <<'EOF'
+          package com.fernando.kalkulator;
+
+          import java.math.BigDecimal;
+          import java.math.MathContext;
+
+          public class Calc {
+              private String input = "0";
+              private BigDecimal total;
+              private String op;
+              private boolean fresh = true;
+              private boolean error;
+
+              public String display() { return error ? "Error" : input; }
+
+              public void press(String k) {
+                  if (k.equals("C")) { input = "0"; total = null; op = null; fresh = true; error = false; return; }
+                  if (error) return;
+                  if (k.matches("[0-9]")) {
+                      if (fresh || input.equals("0")) input = k;
+                      else if (input.length() < 15) input += k;
+                      fresh = false;
+                  } else if (k.equals(".")) {
+                      if (fresh) input = "0.";
+                      else if (!input.contains(".")) input += ".";
+                      fresh = false;
+                  } else if (k.equals("\u232b")) {
+                      if (fresh) return;
+                      input = input.substring(0, input.length() - 1);
+                      if (input.isEmpty() || input.equals("-")) input = "0";
+                  } else if (k.equals("%")) {
+                      input = format(new BigDecimal(input).movePointLeft(2));
+                      fresh = false;
+                  } else if (k.equals("=")) {
+                      if (op == null) return;
+                      calculate();
+                      total = null; op = null; fresh = true;
+                  } else {
+                      if (op != null && !fresh) calculate();
+                      if (!error && (op == null || !fresh)) total = new BigDecimal(input);
+                      op = k; fresh = true;
+                  }
+              }
+
+              private void calculate() {
+                  BigDecimal b = new BigDecimal(input);
+                  BigDecimal r;
+                  if (op.equals("+")) r = total.add(b);
+                  else if (op.equals("-")) r = total.subtract(b);
+                  else if (op.equals("\u00d7")) r = total.multiply(b);
+                  else {
+                      if (b.signum() == 0) { error = true; return; }
+                      r = total.divide(b, MathContext.DECIMAL64);
+                  }
+                  input = format(r);
+              }
+
+              private static String format(BigDecimal v) {
+                  if (v.signum() == 0) return "0";
+                  v = v.round(new MathContext(15)).stripTrailingZeros();
+                  String s = v.toPlainString();
+                  return s.length() > 20 ? v.toString() : s;
+              }
+          }
+          EOF
+          mkdir -p "app/src/main/java/com/fernando/kalkulator"
+          cat > app/src/main/java/com/fernando/kalkulator/MainActivity.java <<'EOF'
+          package com.fernando.kalkulator;
+
+          import android.app.Activity;
+          import android.graphics.Color;
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+
+          public class MainActivity extends Activity {
+              private final Calc calc = new Calc();
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setBackgroundColor(Color.BLACK);
+                  root.setFitsSystemWindows(true);
+
+                  final TextView screen = new TextView(this);
+                  screen.setText("0");
+                  screen.setTextSize(48);
+                  screen.setTextColor(Color.WHITE);
+                  screen.setGravity(Gravity.END | Gravity.BOTTOM);
+                  screen.setPadding(32, 32, 32, 32);
+                  root.addView(screen, new LinearLayout.LayoutParams(-1, 0, 2));
+
+                  String[][] keys = {
+                      {"C", "\u232b", "%", "\u00f7"},
+                      {"7", "8", "9", "\u00d7"},
+                      {"4", "5", "6", "-"},
+                      {"1", "2", "3", "+"},
+                      {"0", ".", "="}
+                  };
+                  for (String[] line : keys) {
+                      LinearLayout row = new LinearLayout(this);
+                      for (final String k : line) {
+                          Button b = new Button(this);
+                          b.setText(k);
+                          b.setTextSize(28);
+                          b.setOnClickListener(v -> { calc.press(k); screen.setText(calc.display()); });
+                          row.addView(b, new LinearLayout.LayoutParams(0, -1, k.equals("0") ? 2 : 1));
+                      }
+                      root.addView(row, new LinearLayout.LayoutParams(-1, 0, 1));
+                  }
+                  setContentView(root);
+              }
+          }
+          EOF
+      - name: Build
+        run: gradle assembleDebug
+      - name: Terbitkan APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Kalkulator.apk
+          gh release create "v${{ github.run_number }}" Kalkulator.apk --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Kalkulator v${{ github.run_number }}" --notes "Download Kalkulator.apk"
